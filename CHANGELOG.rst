@@ -7,6 +7,15 @@ This project adheres to `Semantic Versioning <https://semver.org/>`__.
 `Unreleased <https://github.com/jpadilla/pyjwt/compare/2.15.1...HEAD>`__
 -------------------------------------------------------------------------
 
+Security
+~~~~~~~~
+
+- A ``PyJWT`` instance constructed with ``verify_signature=False`` no longer
+  keeps ``exp``, ``nbf``, ``iat``, ``aud``, ``iss``, ``sub`` and ``jti``
+  validation off for later ``decode`` calls that verify the signature.
+  Claim checks not set explicitly now follow each call's effective
+  ``verify_signature``.
+
 Fixed
 ~~~~~
 
