@@ -39,12 +39,31 @@ if TYPE_CHECKING or bool(os.getenv("SPHINX_BUILD", "")):
     AllowedPublicKeyTypes: TypeAlias = Union[AllowedPublicKeys, PyJWK, str, bytes]
 
 
+_CLAIM_VERIFY_OPTIONS = (
+    "verify_exp",
+    "verify_nbf",
+    "verify_iat",
+    "verify_aud",
+    "verify_iss",
+    "verify_sub",
+    "verify_jti",
+)
+
+
 class PyJWT:
     def __init__(self, options: Options | None = None) -> None:
         self.options: FullOptions
         self.options = self._get_default_options()
+        # Claim flags that were only implied by a constructor-level
+        # verify_signature=False. They must follow each call's effective
+        # signature verification instead of staying off for every call.
+        self._implied_claim_options: frozenset[str] = frozenset()
         if options is not None:
             self.options = self._merge_options(options)
+            if not options.get("verify_signature", True):
+                self._implied_claim_options = frozenset(
+                    claim for claim in _CLAIM_VERIFY_OPTIONS if claim not in options
+                )
 
         self._jws = PyJWS(options=self._get_sig_options())
 
@@ -73,21 +92,22 @@ class PyJWT:
         }
 
     def _merge_options(self, options: Options | None = None) -> FullOptions:
-        if options is None:
-            return self.options
+        call_options: dict[str, Any] = dict(options) if options is not None else {}
+        verify_signature = bool(call_options.get("verify_signature", True))
 
-        merged_options = cast("Options", dict(options))
+        merged_options: dict[str, Any] = {**self.options, **call_options}
+        merged_options["verify_signature"] = verify_signature
 
-        # (defensive) set defaults for verify_x to False if verify_signature is False
-        if not merged_options.get("verify_signature", True):
-            merged_options["verify_exp"] = merged_options.get("verify_exp", False)
-            merged_options["verify_nbf"] = merged_options.get("verify_nbf", False)
-            merged_options["verify_iat"] = merged_options.get("verify_iat", False)
-            merged_options["verify_aud"] = merged_options.get("verify_aud", False)
-            merged_options["verify_iss"] = merged_options.get("verify_iss", False)
-            merged_options["verify_sub"] = merged_options.get("verify_sub", False)
-            merged_options["verify_jti"] = merged_options.get("verify_jti", False)
-        return {**self.options, **merged_options}
+        # Claim flags not set by this call default to this call's signature
+        # verification, unless the instance set them explicitly.
+        for claim in _CLAIM_VERIFY_OPTIONS:
+            if claim in call_options:
+                continue
+            if not verify_signature:
+                merged_options[claim] = False
+            elif claim in self._implied_claim_options:
+                merged_options[claim] = True
+        return cast("FullOptions", merged_options)
 
     def encode(
         self,
@@ -239,10 +259,8 @@ class PyJWT:
                 stacklevel=2,
             )
 
-        if options is None:
-            verify_signature = True
-        else:
-            verify_signature = options.get("verify_signature", True)
+        merged_options = self._merge_options(options)
+        verify_signature = merged_options["verify_signature"]
 
         # If the user has set the legacy `verify` argument, and it doesn't match
         # what the relevant `options` entry for the argument is, inform the user
@@ -255,8 +273,6 @@ class PyJWT:
                 category=DeprecationWarning,
                 stacklevel=2,
             )
-
-        merged_options = self._merge_options(options)
 
         sig_options: SigOptions = {
             "verify_signature": verify_signature,
